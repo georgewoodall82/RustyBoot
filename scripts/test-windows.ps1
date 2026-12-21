@@ -31,6 +31,14 @@ function DataLetter($disk) {
     throw "Windows never mounted the data partition"
 }
 
+# Printed before the first write through Windows, to explain a refusal.
+function Show-Disk($disk, $letter) {
+    Get-Disk -Number $disk | Format-List Number, IsReadOnly, IsOffline, OperationalStatus, PartitionStyle | Out-Host
+    Get-Partition -DiskNumber $disk | Format-List PartitionNumber, DriveLetter, Offset, Size, IsReadOnly, IsHidden, GptType | Out-Host
+    "attributes disk", "attributes volume" | ForEach-Object { Invoke-DiskPart @("select volume $letter", $_) }
+    fsutil.exe fsinfo volumeinfo "${letter}:" | Out-Host
+}
+
 function CheckFileSystem($letter) {
     chkdsk "${letter}:" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "chkdsk reported problems ($LASTEXITCODE)" }
@@ -51,6 +59,7 @@ try {
     if (-not (Test-Path "${letter}:\rustyboot\rbmount.exe")) { throw "the Windows helper is missing" }
     CheckFileSystem $letter
 
+    Show-Disk $disk $letter
     Copy-Item $Iso "${letter}:\"
     Installer "--worker put --device $device --file `"$Iso`" --as /second.iso"
     $letter = DataLetter $disk

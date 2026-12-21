@@ -37,6 +37,13 @@ jobs:
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target
+            crates/boot/target
+            ~/.cargo/registry
+          key: windows-${{ hashFiles('**/Cargo.lock') }}
       - run: rustup target add x86_64-unknown-uefi
       - run: cargo test --workspace
       - run: cargo build --release -p rustyboot-installer
@@ -68,6 +75,7 @@ jobs:
           name: windows-zip
           path: dist/*.zip
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: windows-test-evidence
           path: |
