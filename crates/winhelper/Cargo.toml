@@ -1,0 +1,21 @@
+# Standalone root: built for Windows by scripts/build-winhelper.sh, the result is committed as
+# assets/rbmount.exe and copied to the stick by the installer.
+[workspace]
+
+[package]
+name = "rbmount"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+panic = "abort"

@@ -1,0 +1,12 @@
+[package]
+name = "rb-core"
+description = "Shared, no_std-friendly filesystem and boot-recipe logic for RustyBoot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["std"]
+std = []
+
+[dependencies]

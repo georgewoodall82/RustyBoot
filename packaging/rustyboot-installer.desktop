@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=RustyBoot Installer
+Comment=Put the RustyBoot boot menu on a USB stick
+Exec=rustyboot-installer
+Icon=rustyboot
+Categories=System;Utility;
+Terminal=false

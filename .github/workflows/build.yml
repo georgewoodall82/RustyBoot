@@ -1,0 +1,101 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # An older base keeps the AppImage usable on older distributions.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add x86_64-unknown-uefi
+      - run: cargo test --workspace
+      - name: Build the AppImage
+        run: |
+          curl -sSfL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 APPIMAGETOOL=$PWD/appimagetool scripts/build-appimage.sh
+      - name: Smoke test
+        run: APPIMAGE_EXTRACT_AND_RUN=1 ./dist/*.AppImage --worker install --image /tmp/rb.img --size 2G
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: dist/*.AppImage
+
+  windows:
+    runs-on: windows-latest
+    env:
+      # Link the C runtime in, so the zip really is portable.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add x86_64-unknown-uefi
+      - run: cargo test --workspace
+      - run: cargo build --release -p rustyboot-installer
+      - name: Install onto a virtual disk
+        shell: pwsh
+        run: |
+          Invoke-WebRequest http://tinycorelinux.net/17.x/x86_64/release/CorePure64-current.iso -OutFile CorePure64.iso
+          ./scripts/test-windows.ps1 -Exe "$PWD\target\release\rustyboot-installer.exe" -Iso "$PWD\CorePure64.iso"
+      - name: Screenshot the window
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $env:RUSTYBOOT_FAKE = "1"
+          $env:RUSTYBOOT_PREVIEW = "select"
+          $env:RUSTYBOOT_SHOT = "$PWD\window.ppm"
+          $p = Start-Process -FilePath target\release\rustyboot-installer.exe -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "the window never rendered" }
+          if (-not (Test-Path window.ppm)) { throw "no screenshot" }
+      - name: Make the zip
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $dir = "RustyBoot-Installer-$version-windows-x64"
+          New-Item -ItemType Directory -Force "dist\$dir" | Out-Null
+          Copy-Item target\release\rustyboot-installer.exe, README.md, LICENSE, THIRD-PARTY.md "dist\$dir"
+          Compress-Archive -Path "dist\$dir" -DestinationPath "dist\$dir.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-zip
+          path: dist/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-evidence
+          path: |
+            rustyboot-test.vhd
+            window.ppm
+          retention-days: 3
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-appimage
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-zip
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # ImDisk's source travels with the binaries that embed it.
+          cp assets/imdisk/imdisk_source.7z dist/
+          (cd dist && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --title "RustyBoot $GITHUB_REF_NAME" --generate-notes

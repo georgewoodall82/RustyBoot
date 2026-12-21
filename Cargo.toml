@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/installer"]
+# The UEFI bootloader targets x86_64-unknown-uefi and is built on its own
+# (the installer's build script does this automatically).
+exclude = ["crates/boot"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

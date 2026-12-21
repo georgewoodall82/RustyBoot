@@ -1,0 +1,7 @@
+/target
+/crates/boot/target
+/crates/winhelper/target
+/crates/loophelper/target
+*.img
+*.iso
+!crates/core/tests/fixtures/*.iso

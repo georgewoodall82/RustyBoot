@@ -1,0 +1,28 @@
+[package]
+name = "rustyboot"
+version = "0.1.0"
+edition = "2021"
+description = "RustyBoot UEFI boot menu"
+
+# Standalone root: this crate is built for x86_64-unknown-uefi, the rest of the
+# repo for the host. The installer's build script drives this build.
+[workspace]
+
+[dependencies]
+rb-core = { path = "../core", default-features = false }
+uefi = { version = "0.42.0", features = ["global_allocator", "panic_handler", "alloc"] }
+uefi-raw = "0.18.0"
+fontdue = { version = "0.9.5", default-features = false, features = ["hashbrown"] }
+libm = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+
+[profile.dev]
+panic = "abort"
+opt-level = 2
