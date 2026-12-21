@@ -7,9 +7,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-function DiskPart($lines) {
+function Invoke-DiskPart($lines) {
     $lines | Set-Content -Encoding ascii diskpart.txt
-    diskpart /s diskpart.txt | Out-Host
+    diskpart.exe /s diskpart.txt | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "diskpart failed" }
 }
 
@@ -36,7 +36,7 @@ function CheckFileSystem($letter) {
     if ($LASTEXITCODE -ne 0) { throw "chkdsk reported problems ($LASTEXITCODE)" }
 }
 
-DiskPart @("create vdisk file=`"$Vhd`" maximum=1536 type=fixed", "select vdisk file=`"$Vhd`"", "attach vdisk")
+Invoke-DiskPart @("create vdisk file=`"$Vhd`" maximum=1536 type=fixed", "select vdisk file=`"$Vhd`"", "attach vdisk")
 try {
     $disk = (Get-DiskImage -ImagePath $Vhd | Get-Disk).Number
     # Start like a used stick, so there is a mounted volume to lock and dismount.
@@ -66,5 +66,5 @@ try {
     Write-Host "PASS"
 }
 finally {
-    DiskPart @("select vdisk file=`"$Vhd`"", "detach vdisk")
+    Invoke-DiskPart @("select vdisk file=`"$Vhd`"", "detach vdisk")
 }
