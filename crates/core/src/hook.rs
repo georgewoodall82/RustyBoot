@@ -104,8 +104,8 @@ $BB umount /proc
 exec /init "$@"
 "#;
 
-/// Build the add-on for this image, or `None` if it doesn't need one.
-pub fn for_image<S: Storage>(iso: &mut Iso<S>, at: Location) -> Option<Hook> {
+/// Build the add-on for booting `kernel` from this image, or `None` if it doesn't need one.
+pub fn for_image<S: Storage>(iso: &mut Iso<S>, kernel: &str, at: Location) -> Option<Hook> {
     // Primary volume descriptor, bytes 813..829: creation date, unique per build.
     let mut stamp = [0u8; 16];
     iso.storage_mut().read_at(16 * 2048 + 813, &mut stamp).ok()?;
@@ -120,7 +120,7 @@ pub fn for_image<S: Storage>(iso: &mut Iso<S>, at: Location) -> Option<Hook> {
     cpio.file("rustyboot/find.sh", 0o644, FIND.as_bytes());
     cpio.file("rustyboot/rbloop", 0o755, RBLOOP);
 
-    let name = if is_debian_installer(iso) {
+    let name = if is_debian_installer(iso, kernel) {
         cpio.file("rustyboot/init", 0o755, DEBIAN_INIT.as_bytes());
         cpio.file("rustyboot/mount-cdrom", 0o755, DEBIAN_MOUNT.as_bytes());
         cpio.dir("rustyboot/pkg");
@@ -139,9 +139,9 @@ pub fn for_image<S: Storage>(iso: &mut Iso<S>, at: Location) -> Option<Hook> {
     Some(Hook { cpio: cpio.finish(), param: PARAM, name })
 }
 
-/// d-i media: a `.disk` folder and an `install*` tree, but no live system.
-fn is_debian_installer<S: Storage>(iso: &mut Iso<S>) -> bool {
-    iso.exists("/.disk/info") && ["/install.amd", "/install.a64", "/install"].iter().any(|d| iso.exists(d)) && iso.exists("/dists") && !iso.exists("/casper")
+/// d-i media, and the kernel being started is the installer's (live images carry both).
+fn is_debian_installer<S: Storage>(iso: &mut Iso<S>, kernel: &str) -> bool {
+    kernel.to_ascii_lowercase().starts_with("/install") && iso.exists("/.disk/info") && iso.exists("/dists") && !iso.exists("/casper")
 }
 
 fn loop_udebs<S: Storage>(iso: &mut Iso<S>) -> Vec<(String, String)> {

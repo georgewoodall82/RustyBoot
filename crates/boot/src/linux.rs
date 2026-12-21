@@ -123,7 +123,7 @@ fn boot_inner(vol: &mut Vol, image: &DirEntry, entry: &BootEntry, cmdline: &str,
     }
     // Images that only look for a real disc get a small script that mounts them off the drive.
     let mut cmdline = cmdline.to_string();
-    let hook = location.filter(|_| !initrd.is_empty() && !cmdline.contains("rdinit=")).and_then(|at| rb_core::hook::for_image(&mut iso, at));
+    let hook = location.filter(|_| !initrd.is_empty() && !cmdline.contains("rdinit=")).and_then(|at| rb_core::hook::for_image(&mut iso, &entry.kernel, at));
     if let Some(h) = hook {
         dlog!("adding the {} initrd hook", h.name);
         initrd.extend_from_slice(&h.cpio);
