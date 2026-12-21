@@ -60,7 +60,18 @@ try {
     CheckFileSystem $letter
 
     Show-Disk $disk $letter
-    Copy-Item $Iso "${letter}:\"
+    try { Copy-Item $Iso "${letter}:\" }
+    catch {
+        # Does it clear up after unplugging and plugging in again? Either way this is a failure.
+        Write-Host "write refused: $_"
+        Invoke-DiskPart @("select vdisk file=`"$Vhd`"", "detach vdisk")
+        Invoke-DiskPart @("select vdisk file=`"$Vhd`"", "attach vdisk")
+        $disk = (Get-DiskImage -ImagePath $Vhd | Get-Disk).Number
+        $letter = DataLetter $disk
+        fsutil.exe fsinfo volumeinfo "${letter}:" | Out-Host
+        Copy-Item $Iso "${letter}:\"
+        throw "the new volume was read-only until the disk was re-attached"
+    }
     Installer "--worker put --device $device --file `"$Iso`" --as /second.iso"
     $letter = DataLetter $disk
     CheckFileSystem $letter

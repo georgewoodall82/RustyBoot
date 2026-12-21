@@ -70,7 +70,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         let size = flag(args, "--size").and_then(|s| parse_size(&s));
         (open_image(&img, size.filter(|_| mode == "install"), true)?, false)
     } else if let Some(dev) = flag(args, "--device") {
-        (platform::open_device(&dev)?, true)
+        (platform::open_device(&dev, mode == "install")?, true)
     } else {
         return Err("need --device or --image".into());
     };
@@ -105,7 +105,7 @@ fn put(args: &[String]) -> Result<(), String> {
     let dest = flag(args, "--as").unwrap_or_else(|| format!("/{}", std::path::Path::new(&local).file_name().unwrap_or_default().to_string_lossy()));
     let (f, is_drive) = match (flag(args, "--image"), flag(args, "--device")) {
         (Some(img), _) => (open_image(&img, None, false)?, false),
-        (None, Some(dev)) => (platform::open_device(&dev)?, true),
+        (None, Some(dev)) => (platform::open_device(&dev, false)?, true),
         _ => return Err("need --image or --device".into()),
     };
     let mut head = vec![0u8; 34 * SECTOR as usize];

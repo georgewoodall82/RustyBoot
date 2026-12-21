@@ -105,8 +105,9 @@ pub fn list(show_all: bool) -> Vec<Drive> {
     out
 }
 
-/// Unmount a whole drive and open it for writing.
-pub fn open_device(dev: &str) -> Result<Target, String> {
+/// Unmount a whole drive and open it for writing. `wipe` marks a fresh install, which needs
+/// nothing extra here.
+pub fn open_device(dev: &str, _wipe: bool) -> Result<Target, String> {
     if !dev.starts_with("/dev/") {
         return Err("device must be under /dev".into());
     }
