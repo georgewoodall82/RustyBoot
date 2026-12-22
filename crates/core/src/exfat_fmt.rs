@@ -28,26 +28,55 @@ fn cluster_shift_for(len: u64) -> u32 {
     }
 }
 
-/// Upper-case table covering the whole BMP, using Unicode simple mappings.
+fn upper(c: u16) -> u16 {
+    char::from_u32(c as u32)
+        .and_then(|ch| {
+            let mut up = ch.to_uppercase();
+            match (up.next(), up.next()) {
+                (Some(u), None) => u16::try_from(u as u32).ok(),
+                _ => None,
+            }
+        })
+        .unwrap_or(c)
+}
+
+/// Up-case table for all 65536 UTF-16 units, in exFAT's compressed form (`0xFFFF, n` stands
+/// for `n` characters that map to themselves). It has to cover every unit: Windows mounts a
+/// volume with a shorter table read-only.
 fn upcase_table() -> Vec<u8> {
-    let mut out = Vec::with_capacity(65536 * 2);
-    for c in 0u32..=0xFFFF {
-        let mapped = char::from_u32(c)
-            .and_then(|ch| {
-                let mut up = ch.to_uppercase();
-                match (up.next(), up.next()) {
-                    (Some(u), None) if (u as u32) <= 0xFFFF => Some(u as u32),
-                    _ => None,
-                }
-            })
-            .unwrap_or(c);
-        out.extend_from_slice(&(mapped as u16).to_le_bytes());
+    let mut out: Vec<u16> = Vec::new();
+    let mut c = 0u32;
+    while c <= 0xFFFF {
+        let mut same = 0u32;
+        while c + same <= 0xFFFF && upper((c + same) as u16) as u32 == c + same {
+            same += 1;
+        }
+        // The first 128 are spelled out, as in Microsoft's own table. A lone 0xFFFF can't be.
+        if c >= 128 && (same > 2 || (same > 0 && c + same > 0xFFFF)) {
+            out.extend([0xFFFF, same as u16]);
+            c += same;
+        } else {
+            out.push(upper(c as u16));
+            c += 1;
+        }
     }
-    // Everything past the last real mapping is identity by definition; stopping
-    // early also avoids the 0xFFFF entry, which means "compressed run" in this format.
-    let last = out.chunks_exact(2).enumerate().rev().find(|(i, c)| u16::from_le_bytes([c[0], c[1]]) as usize != *i).map_or(0, |(i, _)| i);
-    out.truncate((last + 1) * 2);
-    out
+    out.iter().flat_map(|u| u.to_le_bytes()).collect()
+}
+
+/// Undo the compression; older volumes made by RustyBoot have a plain table, which passes through.
+fn expand_upcase(data: &[u8]) -> Vec<u16> {
+    let mut units = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
+    let mut table = Vec::new();
+    while let Some(u) = units.next() {
+        if u == 0xFFFF {
+            let n = units.next().unwrap_or(0) as usize;
+            let start = table.len();
+            table.extend((start..(start + n).min(0x10000)).map(|i| i as u16));
+        } else {
+            table.push(u);
+        }
+    }
+    table
 }
 
 pub struct Format<'a> {
@@ -226,12 +255,40 @@ impl<'a, D: Read + Write + Seek> Volume<'a, D> {
                     let off = v.cluster_off(first);
                     v.dev.seek(SeekFrom::Start(off))?;
                     v.dev.read_exact(&mut data)?;
-                    v.upcase = data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                    v.upcase = expand_upcase(&data);
                 }
                 _ => {}
             }
         }
         Ok(v)
+    }
+
+    /// RustyBoot 0.1.0 pre-releases wrote a table that stopped short, which makes Windows mount
+    /// the volume read-only. Rewrite it in place (it only gets smaller, and maps every character
+    /// as before, so existing files are unaffected). Returns whether anything changed.
+    pub fn repair_upcase(&mut self) -> io::Result<bool> {
+        if self.upcase.is_empty() || self.upcase.len() >= 0x10000 {
+            return Ok(false);
+        }
+        let mut root = self.read_cluster(self.root)?;
+        let Some(at) = (0..root.len()).step_by(32).find(|&i| root[i] == 0x82) else { return Ok(false) };
+        let first = u32::from_le_bytes(root[at + 20..at + 24].try_into().unwrap()) as u64;
+        let old = u64::from_le_bytes(root[at + 24..at + 32].try_into().unwrap());
+        let table = upcase_table();
+        if table.len() as u64 > old {
+            return Ok(false);
+        }
+        let off = self.cluster_off(first);
+        self.dev.seek(SeekFrom::Start(off))?;
+        self.dev.write_all(&table)?;
+        root[at + 4..at + 8].copy_from_slice(&checksum32(&table, &[]).to_le_bytes());
+        root[at + 24..at + 32].copy_from_slice(&(table.len() as u64).to_le_bytes());
+        let off = self.cluster_off(self.root);
+        self.dev.seek(SeekFrom::Start(off))?;
+        self.dev.write_all(&root)?;
+        self.dev.flush()?;
+        self.upcase = expand_upcase(&table);
+        Ok(true)
     }
 
     fn cluster_bytes(&self) -> u64 {
@@ -482,5 +539,42 @@ impl<'a, D: Read + Write + Seek> Volume<'a, D> {
         let set = self.entry_set(name, 0x20, first, size);
         self.append(dir, &set)?;
         self.dev.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repairs_a_short_table() {
+        let len = 64 << 20;
+        let mut dev = std::io::Cursor::new(vec![0u8; len]);
+        format(&mut dev, 0, len as u64, &Format { label: "t", serial: 1, partition_sector: 2048 }).unwrap();
+        // Turn it into what early builds wrote: a plain table that stops after the last mapping.
+        let short: Vec<u8> = (0..0xFF5Bu32).flat_map(|c| upper(c as u16).to_le_bytes()).collect();
+        let mut v = Volume::open(&mut dev, 0).unwrap();
+        assert!(!v.repair_upcase().unwrap());
+        let mut root = v.read_cluster(v.root).unwrap();
+        let first = u32::from_le_bytes(root[84..88].try_into().unwrap()) as u64;
+        root[88..96].copy_from_slice(&(short.len() as u64).to_le_bytes());
+        let (table_at, root_at) = (v.cluster_off(first), v.cluster_off(v.root));
+        v.dev.seek(SeekFrom::Start(table_at)).unwrap();
+        v.dev.write_all(&short).unwrap();
+        v.dev.seek(SeekFrom::Start(root_at)).unwrap();
+        v.dev.write_all(&root).unwrap();
+
+        let mut v = Volume::open(&mut dev, 0).unwrap();
+        assert!(v.repair_upcase().unwrap());
+        let v = Volume::open(&mut dev, 0).unwrap();
+        assert_eq!(v.upcase.len(), 0x10000);
+    }
+
+    #[test]
+    fn upcase_table_covers_every_unit() {
+        let table = expand_upcase(&upcase_table());
+        assert_eq!(table.len(), 0x10000);
+        assert!(table.iter().enumerate().all(|(i, &u)| u == upper(i as u16)));
+        assert_eq!((table['a' as usize], table[0xE9], table[0xFFFF]), ('A' as u16, 0xC9, 0xFFFF));
     }
 }

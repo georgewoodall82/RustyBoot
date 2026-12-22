@@ -16,7 +16,7 @@ use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYS
 use windows_sys::Win32::Storage::FileSystem::{BusTypeMmc, BusTypeSd, BusTypeUsb, FindFirstVolumeW, FindNextVolumeW, FindVolumeClose, GetVolumeInformationW, GetVolumePathNamesForVolumeNameW, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS};
 use windows_sys::Win32::System::Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS};
 use windows_sys::Win32::System::Console::{AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE};
-use windows_sys::Win32::System::Ioctl::{PropertyStandardQuery, StorageDeviceProperty, FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, IOCTL_DISK_DELETE_DRIVE_LAYOUT, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_UPDATE_PROPERTIES, IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_PROPERTY_QUERY};
+use windows_sys::Win32::System::Ioctl::{PropertyStandardQuery, StorageDeviceProperty, FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_UPDATE_PROPERTIES, IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_PROPERTY_QUERY};
 use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
@@ -201,8 +201,7 @@ pub fn list(show_all: bool) -> Vec<Drive> {
 }
 
 /// Lock and dismount every volume on a drive, then open the drive itself for writing.
-/// `wipe` also removes the old partition table first, for a fresh install.
-pub fn open_device(dev: &str, wipe: bool) -> Result<Target, String> {
+pub fn open_device(dev: &str) -> Result<Target, String> {
     let number: u32 = dev.strip_prefix(r"\\.\PhysicalDrive").and_then(|n| n.parse().ok()).ok_or(r"device must look like \\.\PhysicalDriveN")?;
     let all = list(true);
     let d = all.iter().find(|d| d.path == dev).ok_or_else(|| format!("{dev} was not found"))?;
@@ -230,13 +229,6 @@ pub fn open_device(dev: &str, wipe: bool) -> Result<Target, String> {
     let (len, sector) = geometry(&f).map_err(|e| format!("{dev}: {e}"))?;
     if sector != 512 {
         return Err(format!("{dev} uses {sector}-byte sectors; only 512-byte sectors are supported right now"));
-    }
-    if wipe {
-        // Have Windows forget the old volumes before the new layout is written. Otherwise a new
-        // partition starting where an old one did can inherit its state and mount read-only.
-        ioctl(&f, IOCTL_DISK_DELETE_DRIVE_LAYOUT, &[], &mut []).map_err(|e| format!("couldn't remove the old partition table from {dev}: {e}"))?;
-        let _ = ioctl(&f, IOCTL_DISK_UPDATE_PROPERTIES, &[], &mut []);
-        locked.clear();
     }
     Ok(Target::new(f, len, locked))
 }

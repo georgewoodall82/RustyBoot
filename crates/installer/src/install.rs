@@ -128,6 +128,8 @@ const IMDISK: [(&str, &[u8]); 6] = [
 fn write_windows_helpers(file: &Target, lay: &Layout) -> io::Result<()> {
     let mut w = Window::new(file, lay.data_first * SECTOR, lay.data_bytes());
     let mut vol = exfat_fmt::Volume::open(&mut w, 0)?;
+    // Sticks made by early builds are read-only on Windows until this is fixed.
+    vol.repair_upcase()?;
     vol.put_file("/rustyboot/rbmount.exe", &mut &RBMOUNT[..], RBMOUNT.len() as u64)?;
     for (name, data) in IMDISK {
         vol.put_file(&format!("/rustyboot/imdisk/{name}"), &mut &data[..], data.len() as u64)?;
