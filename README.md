@@ -103,6 +103,9 @@ load/start attempt with its status, and writes it to `rustyboot-debug.log` on th
 (label `RBOOT-EFI`, the firmware can write that one safely; ISO drive stays untouched). It is rewritten after each step, so it survives a hang.
 Mount that partition on another machine to read it.
 
+Still stuck? [Open an issue](https://github.com/georgewoodall82/RustyBoot/issues/new/choose). The bug forms explain how to
+get this log off the stick on Linux and Windows; attaching it is optional.
+
 Kernels are started through the firmware first (with a device path, which some coreboot/edk2 builds insist on); if the
 firmware refuses, RustyBoot loads the kernel's EFI stub itself. `loader = manual` or `loader = firmware` forces one.
 
