@@ -88,7 +88,7 @@ hardware**; reports are welcome.
 | Tiny Core (CorePure64 17) | boots to a shell |
 | Void 20250202 base | boots to the login prompt |
 | Windows 7 SP1 x64 | installs ([read the notes](#windows): USB 3 and legacy video) |
-| Windows 11 | Setup starts and lists the editions (tested on an earlier build) |
+| Windows 11 | Setup starts and lists the editions |
 
 Ubuntu-family, Arch and other distributions have built-in recipes or are read from their own boot configs, but have not been
 tried with a real image yet. Not supported: 32-bit images, legacy (non-UEFI) BIOS, and Secure Boot.
@@ -172,24 +172,28 @@ the El Torito child, like a real DVD (the no-prompt build, so there is no "press
 vendor-style path made it exit immediately with `NO_MAPPING`. `loader = firmware` makes RustyBoot start the disc's own boot file
 (which asks to press a key) instead of the no-prompt copy.
 
-Windows Setup can't see an ISO *file* once it is running, so the installer also puts a few files on the drive:
-`rustyboot/rbmount.exe` (a 7 KB helper built from `crates/winhelper`, which attaches the ISO as a DVD drive using Windows' own
-virtual-disk API; Ventoy's `vtoyjump` uses the same API) and an `autounattend.xml` that runs it when Setup starts. RustyBoot tells
-the helper which ISO it started, and on which partition, through a firmware variable, so several ISOs or drives don't confuse it.
-An existing `autounattend.xml` is never replaced; add the `RunSynchronous` command from
-[`WINDOWS_AUTOUNATTEND`](crates/core/src/config.rs) to it, or just run `rbmount.exe` from Shift+F10 inside Setup.
+Windows Setup can't see an ISO *file* once it is running. RustyBoot fixes that in the virtual disc's `sources/boot.wim`, in
+memory: it adds `rbmount.exe` (a 7 KB helper built from `crates/winhelper`, which attaches the ISO as a DVD drive using
+Windows' own virtual-disk API; Ventoy's `vtoyjump` uses the same API) and a `winpeshl.ini` that runs it before Setup. An
+image that already has a `winpeshl.ini` keeps it, with the helper in front. RustyBoot tells the helper which ISO it started,
+and on which partition, through a firmware variable, so several ISOs or drives don't confuse it. The installer keeps the
+helper on the drive as `rustyboot/rbmount.exe`.
+
+**Your own `autounattend.xml`** in the root of the drive works as it would on any Windows stick; RustyBoot doesn't use one.
+(Version 0.1.0 did: **Update** removes that file, unless you have edited it.)
 
 `windows_bypass = true` in `rustyboot.cfg` makes the helper set Windows 11 Setup's `LabConfig` switches (TPM, Secure Boot, RAM, CPU,
 storage), the same trick as Ventoy's.
 
-**What works and what doesn't.** Tested under QEMU/OVMF with a Windows 11 ISO: boot manager, Setup, edition list read from
-`install.wim`, and the hardware check failing without `windows_bypass` and passing with it (installing was not tried). Not tested
-on real hardware. Secure Boot must be off. Images need a firmware with El Torito support (most have it).
+**What works and what doesn't.** Tested under QEMU/OVMF with a Windows 11 ISO: boot manager, Setup, a test
+`autounattend.xml`, the edition list read from `install.wim`, and `windows_bypass` setting its switches (installing was not
+tried). Not tested on real hardware. Secure Boot must be off. Images need a firmware with El Torito support (most have it).
 
 **Windows 7, Vista, Server 2008.** These can't mount an ISO file themselves, so `rbmount.exe` installs the
 [ImDisk](https://github.com/LTRData/ImDisk) driver into Setup and mounts the ISO with that. The installer copies it to
 `rustyboot/imdisk/`; see [`assets/imdisk/SOURCE.md`](assets/imdisk/SOURCE.md) for its version, licence and why it is an older
-release. Tested with a Windows 7 SP1 x64 ISO under QEMU/OVMF with a USB 2 stick: a full install up to the user name screen.
+release. Tested with a Windows 7 SP1 x64 ISO under QEMU/OVMF with a USB 2 stick: Setup runs, a test `autounattend.xml` is
+obeyed and the editions are listed. Version 0.1.0 was also taken through a full install up to the user name screen.
 
 *USB 3 and NVMe.* Windows 7 has no driver for either, so on many PCs from about 2015 on, Setup can't see the stick (or the disk).
 Unpack the Windows 7 x64 drivers for your PC (the folder with the `.inf`, `.sys` and `.cat` files, from the PC or chipset maker) into
@@ -202,10 +206,9 @@ the driver is loaded and queued. **Not verified with a real USB 3 driver or on r
 firmware if it has it; a PC without it (most Chromebooks, many recent PCs) typically hangs at "Starting Windows". QEMU's firmware
 provides a stand-in, so testing there doesn't show this.
 
-*WinPE images:* they boot the same way, and most load entirely into RAM, so they work without the helper. The helper starts
-automatically only when the image runs Windows Setup (it reads `autounattend.xml`). A PE that doesn't, and wants files from the ISO,
-needs `rustyboot\rbmount.exe` run from its command prompt. Ventoy avoids that by rewriting `boot.wim` in memory; RustyBoot
-only does that to add Windows 7 drivers. Only booting was checked on a Setup PE, no third-party WinPE image.
+*WinPE images:* they boot the same way, and most load entirely into RAM, so they work without the helper. It is added only to
+Windows install media (images with `sources/install.wim`, `.esd` or `.swm`). A PE that wants files from its ISO needs
+`rustyboot\rbmount.exe` run from its command prompt. Only booting was checked on a Setup PE, no third-party WinPE image.
 
 Rebuild the helper with `scripts/build-winhelper.sh` (needs the `x86_64-pc-windows-msvc` rust target and `lld-link`);
 the result is committed as `assets/rbmount.exe`.

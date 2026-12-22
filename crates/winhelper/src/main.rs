@@ -3,7 +3,8 @@
 //! WinPE can't see inside an ISO file, but Windows' own virtual disk API (the one behind
 //! "Mount" in Explorer) can attach one as a DVD drive. This looks for `*.iso` files, attaches
 //! them until one shows up with `\sources\install.wim` (or .esd/.swm), and leaves it attached.
-//! Run it from an `autounattend.xml` (`windowsPE` pass, RunSynchronous) or by hand with Shift+F10.
+//! RustyBoot adds it to `boot.wim` and has Windows PE run it before Setup; it also works by hand
+//! from Shift+F10, or from an answer file (`windowsPE` pass, RunSynchronous).
 //!
 //! Windows 7, Vista and Server 2008 can't attach ISO files themselves, so there the ImDisk driver
 //! (the `imdisk` folder next to this program) is installed into the running PE and used instead.
@@ -630,7 +631,7 @@ fn finish(marker: &Text) -> ! {
 pub extern "system" fn start() -> ! {
     say("rbmount: looking for the Windows image...");
     let sys = system_dir();
-    // With RustyBoot's answer file both on the stick and inside PE, we can be started twice.
+    // We can be started twice, say by an answer file left on the stick by an older version.
     let done = Text::new().wide(&sys[..2]).add("\\rustyboot.done");
     if unsafe { GetFileAttributesW(done.ptr()) } != 0xFFFF_FFFF {
         say("rbmount: already done");
@@ -644,8 +645,9 @@ pub extern "system" fn start() -> ! {
             windows11_bypass();
         }
         say_w("rbmount: RustyBoot started ", &req.path[..req.len]);
-        // A controller that only just got its driver needs a while to find the stick.
-        for _ in 0..if loaded { 60 } else { 1 } {
+        // We run before Setup, when a USB stick may not have shown up yet; one behind a controller
+        // that only just got its driver takes longer still.
+        for _ in 0..if loaded { 60 } else { 30 } {
             for l in b'C'..=b'Z' {
                 let mut p = [0u16; 520];
                 p[0] = l as u16;
@@ -658,9 +660,7 @@ pub extern "system" fn start() -> ! {
                     finish(&done)
                 }
             }
-            if loaded {
-                unsafe { Sleep(500) };
-            }
+            unsafe { Sleep(500) };
         }
         say("rbmount: couldn't attach that image, searching all drives");
     }

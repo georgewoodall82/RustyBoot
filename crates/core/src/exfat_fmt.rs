@@ -518,6 +518,32 @@ impl<'a, D: Read + Write + Seek> Volume<'a, D> {
         Ok(())
     }
 
+    /// Delete `name` from the root folder, but only if it still holds exactly `contents` (for
+    /// taking back a file we put there, without touching one the user has made their own).
+    /// Only handles files that fit in one cluster.
+    pub fn remove_if_unchanged(&mut self, name: &str, contents: &[u8]) -> io::Result<bool> {
+        if contents.len() as u64 > self.cluster_bytes() {
+            return Ok(false);
+        }
+        let raw = self.read_cluster(self.root)?;
+        let mut i = 0;
+        while i + 32 <= raw.len() && raw[i] != 0 {
+            if raw[i] == 0x85 && raw[i + 4] & 0x10 == 0 && Self::entry_name(&raw, i).eq_ignore_ascii_case(name) {
+                let first = u32::from_le_bytes(raw[i + 52..i + 56].try_into().unwrap()) as u64;
+                let size = u64::from_le_bytes(raw[i + 56..i + 64].try_into().unwrap());
+                if size != contents.len() as u64 || first < 2 || self.read_cluster(first)?[..contents.len()] != *contents {
+                    return Ok(false);
+                }
+                let root = self.root;
+                self.remove_file_entry(root, name)?;
+                self.dev.flush()?;
+                return Ok(true);
+            }
+            i += if matches!(raw[i], 0x85 | 0x05) { 32 * (1 + raw[i + 1] as usize) } else { 32 };
+        }
+        Ok(false)
+    }
+
     /// Copy a file onto the volume, replacing an existing file of the same name.
     pub fn put_file(&mut self, path: &str, src: &mut impl Read, size: u64) -> io::Result<()> {
         let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
@@ -568,6 +594,20 @@ mod tests {
         assert!(v.repair_upcase().unwrap());
         let v = Volume::open(&mut dev, 0).unwrap();
         assert_eq!(v.upcase.len(), 0x10000);
+    }
+
+    #[test]
+    fn removes_only_an_unchanged_file() {
+        let len = 64 << 20;
+        let mut dev = std::io::Cursor::new(vec![0u8; len]);
+        format(&mut dev, 0, len as u64, &Format { label: "t", serial: 1, partition_sector: 2048 }).unwrap();
+        let mut v = Volume::open(&mut dev, 0).unwrap();
+        v.put_file("/a.xml", &mut &b"ours"[..], 4).unwrap();
+        assert!(!v.remove_if_unchanged("a.xml", b"mine").unwrap());
+        assert!(!v.remove_if_unchanged("a.xml", b"ours, edited").unwrap());
+        assert!(v.file_exists("/a.xml").unwrap());
+        assert!(v.remove_if_unchanged("A.XML", b"ours").unwrap());
+        assert!(!v.file_exists("/a.xml").unwrap());
     }
 
     #[test]

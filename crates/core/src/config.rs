@@ -164,10 +164,9 @@ fn parse_hex(s: &str) -> Option<u32> {
     u32::from_str_radix(s.trim_start_matches('#'), 16).ok()
 }
 
-/// Written to the root of the data partition next to `rustyboot/rbmount.exe`. Windows Setup runs
-/// it in its first phase; `rbmount.exe` then attaches the ISO RustyBoot started as a DVD drive, so
-/// Setup finds `\sources\install.wim`. An existing file with this name is never replaced.
-pub const WINDOWS_AUTOUNATTEND: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+/// The `autounattend.xml` versions up to 0.1.0 put on the stick, kept so that Update can
+/// recognise and remove it. Don't change it.
+pub const OLD_AUTOUNATTEND: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <!-- Added by RustyBoot: lets Windows Setup find the install files inside the ISO file. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
   <settings pass="windowsPE">

@@ -6,13 +6,13 @@
 //! real DVD would have, and the image's boot manager is started from the El Torito child exactly
 //! as on a disc. Nothing is extracted.
 //!
-//! Windows 7-era Setup also gets the drivers in the stick's `\drivers\windows7` folder: they are
-//! added to `boot.wim` on the virtual disc (see `rb_core::inject`), because Windows 7 can't see a
-//! USB 3 stick, or an NVMe disk, without them.
-//!
 //! Windows PE can't see the ISO afterwards, so the path of the ISO is left in a firmware
-//! variable for `rbmount.exe` (see `crates/winhelper`), which `autounattend.xml` runs inside
-//! Setup to attach the ISO as a DVD drive.
+//! variable for `rbmount.exe` (see `crates/winhelper`), which attaches the ISO as a DVD drive.
+//! For install media the helper is added to `boot.wim` on the virtual disc, along with a
+//! `winpeshl.ini` that runs it before Setup (see `rb_core::inject`).
+//!
+//! Windows 7-era Setup also gets ImDisk and the drivers in the stick's `\drivers\windows7`
+//! folder that way, because Windows 7 can't see a USB 3 stick, or an NVMe disk, without them.
 
 use crate::disk::Vol;
 use alloc::boxed::Box;
@@ -129,24 +129,49 @@ fn gather(vol: &mut Vol, dir: &DirEntry, prefix: &str, depth: u32, total: &mut u
     }
 }
 
-/// What to add to `boot.wim`: the user's drivers, the helper that loads them and attaches the
-/// ISO, and the answer file that starts it. Empty when there are no drivers.
-fn setup_additions(vol: &mut Vol) -> Vec<(String, Vec<u8>)> {
-    let mut files = Vec::new();
-    let Ok(dir) = vol.find(DRIVERS) else { return files };
-    gather(vol, &dir, "$WinPEDriver$", 4, &mut 0, &mut files);
-    if !files.iter().any(|(p, _)| p.to_ascii_lowercase().ends_with(".inf")) {
-        return Vec::new();
+/// Files from the stick that go into `boot.wim`.
+struct FromStick {
+    helper: Option<(String, Vec<u8>)>,
+    /// Only for media too old to manage without them.
+    legacy: Vec<(String, Vec<u8>)>,
+}
+
+fn stick_file(vol: &mut Vol, path: &str) -> Option<(String, Vec<u8>)> {
+    let found = vol.find(&alloc::format!("/{path}")).ok().and_then(|e| read_file(vol, &e));
+    if found.is_none() {
+        dlog!("windows: /{path} is missing from the stick");
     }
-    for name in ["rbmount.exe", "imdisk/imdisk.sys", "imdisk/imdisk.exe", "imdisk/imdisk.cpl"] {
-        let path = alloc::format!("rustyboot/{name}");
-        match vol.find(&alloc::format!("/{path}")).ok().and_then(|e| read_file(vol, &e)) {
-            Some(data) => files.push((path, data)),
-            None => dlog!("windows: /{path} is missing from the stick"),
+    found.map(|data| (path.to_string(), data))
+}
+
+fn read_stick(vol: &mut Vol) -> FromStick {
+    let helper = stick_file(vol, inject::HELPER);
+    let mut legacy = Vec::new();
+    for name in ["imdisk/imdisk.sys", "imdisk/imdisk.exe", "imdisk/imdisk.cpl"] {
+        legacy.extend(stick_file(vol, &alloc::format!("rustyboot/{name}")));
+    }
+    if let Ok(dir) = vol.find(DRIVERS) {
+        let mut drivers = Vec::new();
+        gather(vol, &dir, "$WinPEDriver$", 4, &mut 0, &mut drivers);
+        if drivers.iter().any(|(p, _)| p.to_ascii_lowercase().ends_with(".inf")) {
+            legacy.append(&mut drivers);
         }
     }
-    files.push(("autounattend.xml".into(), rb_core::config::WINDOWS_AUTOUNATTEND.as_bytes().to_vec()));
-    files
+    FromStick { helper, legacy }
+}
+
+/// Add the helper (and for old media, what else it needs) to the disc's `boot.wim`.
+fn patch(store: &mut Store, stick: FromStick, legacy: bool) -> Result<inject::Plan, String> {
+    let helper = stick.helper.ok_or("rustyboot/rbmount.exe is missing from the stick (run Update)")?;
+    let mut files = alloc::vec![helper];
+    if legacy {
+        files.extend(stick.legacy);
+    }
+    let ini = inject::startup(store).map_err(|e| alloc::format!("reading boot.wim: {e}"))?;
+    files.push((inject::WINPESHL.into(), ini));
+    let plan = inject::plan(store, &files).map_err(|e| alloc::format!("changing boot.wim: {e}"))?;
+    dlog!("windows: added {} files to boot.wim", files.len());
+    Ok(plan)
 }
 
 pub type Progress<'a> = &'a mut dyn FnMut(&str, u32);
@@ -164,7 +189,7 @@ fn boot_inner(vol: Vol, image: &DirEntry, iso_path: &str, bypass: bool, what: &s
     const BOOT_PATH: &str = "/efi/boot/bootx64.efi";
     progress("Opening image", 0);
     let vol: &'static mut Vol = Box::leak(Box::new(vol));
-    let additions = setup_additions(vol);
+    let stick = read_stick(vol);
     let file = Vol::open_file(vol, image).map_err(|e| alloc::format!("opening image: {e}"))?;
     let mut store: Store = ReadCache::new(file);
 
@@ -178,22 +203,24 @@ fn boot_inner(vol: Vol, image: &DirEntry, iso_path: &str, bypass: bool, what: &s
         .or_else(|| Iso::open(&mut store).ok().and_then(|mut i| i.find(NOPROMPT).ok().and_then(|e| i.read_file(&e, 8 << 20).ok())));
     let noprompt = noprompt.filter(|_| !crate::linux::prefers_firmware());
     dlog!("windows: no-prompt boot app {}", if noprompt.is_some() { "found" } else { "not found, using the El Torito one" });
-    // Drivers are only for media too old to have them: the kind without an EFI\BOOT\BOOTX64.EFI.
+    // Media too old to have an EFI\BOOT\BOOTX64.EFI needs more help.
     let legacy = !Udf::open(&mut store).map(|mut u| u.exists(BOOT_PATH)).unwrap_or(false) && !Iso::open(&mut store).map(|mut i| i.find(BOOT_PATH).is_ok()).unwrap_or(false);
-    let store: Box<dyn Storage> = if legacy && !additions.is_empty() {
-        progress("Adding your drivers to Windows Setup", 45);
-        match inject::plan(&mut store, &additions) {
-            Ok(plan) => {
-                dlog!("windows: added {} files to boot.wim", additions.len());
-                Box::new(PatchedDisc::new(store, plan).map_err(|e| alloc::format!("preparing the virtual disc: {e}"))?)
-            }
+    let mut plan = None;
+    if inject::is_setup(&mut store) {
+        progress("Preparing Windows Setup", 45);
+        match patch(&mut store, stick, legacy) {
+            Ok(p) => plan = Some(p),
             Err(e) => {
-                dlog!("windows: couldn't add drivers to boot.wim: {e}");
-                Box::new(store)
+                // Setup still starts; say why it may not find its files.
+                dlog!("windows: {e}");
+                progress("Couldn't prepare Setup: it may not find its files (Shift+F10, then run rbmount)", 45);
+                boot::stall(core::time::Duration::from_secs(8));
             }
         }
-    } else {
-        Box::new(store)
+    }
+    let store: Box<dyn Storage> = match plan {
+        Some(plan) => Box::new(PatchedDisc::new(store, plan).map_err(|e| alloc::format!("preparing the virtual disc: {e}"))?),
+        None => Box::new(store),
     };
     let blocks = store.len() / 2048;
     let d: &'static mut Disc = Box::leak(Box::new(Disc { store }));

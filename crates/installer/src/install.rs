@@ -123,8 +123,8 @@ const IMDISK: [(&str, &[u8]); 6] = [
     ("SOURCE.md", include_bytes!("../../../assets/imdisk/SOURCE.md")),
 ];
 
-/// Copy the Windows helper onto the data partition. `rbmount.exe` is always refreshed; the
-/// answer file is only added when there isn't one (the user may have their own).
+/// Copy the Windows helpers onto the data partition, and take back the answer file earlier
+/// versions left in the root (only if nobody has edited it: the user may have made it theirs).
 fn write_windows_helpers(file: &Target, lay: &Layout) -> io::Result<()> {
     let mut w = Window::new(file, lay.data_first * SECTOR, lay.data_bytes());
     let mut vol = exfat_fmt::Volume::open(&mut w, 0)?;
@@ -134,10 +134,7 @@ fn write_windows_helpers(file: &Target, lay: &Layout) -> io::Result<()> {
     for (name, data) in IMDISK {
         vol.put_file(&format!("/rustyboot/imdisk/{name}"), &mut &data[..], data.len() as u64)?;
     }
-    if !vol.file_exists("/autounattend.xml")? {
-        let x = rb_core::config::WINDOWS_AUTOUNATTEND;
-        vol.put_file("/autounattend.xml", &mut x.as_bytes(), x.len() as u64)?;
-    }
+    vol.remove_if_unchanged("autounattend.xml", rb_core::config::OLD_AUTOUNATTEND.as_bytes())?;
     Ok(())
 }
 

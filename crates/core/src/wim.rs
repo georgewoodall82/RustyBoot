@@ -494,10 +494,24 @@ fn add(dir: &mut Vec<Node>, path: &[&str], times: &[u8; 24], hash: &[u8; 20]) ->
     add(children, rest, times, hash)
 }
 
-// ---------------------------------------------------------------- putting it together
+// ---------------------------------------------------------------- reading
 
-/// Add `files` (`/`-separated paths from the image root, and their contents) to the boot image.
-pub fn inject<S: Storage>(wim: &mut S, files: &[(String, Vec<u8>)]) -> Result<Patch> {
+/// The boot image of an archive, opened up.
+struct Image {
+    header: [u8; HEADER_LEN],
+    compression: u32,
+    table: Vec<u8>,
+    /// Where the image's metadata is listed in `table`.
+    metadata_entry: usize,
+    md: Vec<u8>,
+    root: usize,
+    tree: Vec<Node>,
+    /// The lookup table's own header entry, and whether the image is the one marked as bootable.
+    lookup: Res,
+    is_boot: bool,
+}
+
+fn open_image<S: Storage>(wim: &mut S) -> Result<Image> {
     let mut header = [0u8; HEADER_LEN];
     wim.read_at(0, &mut header)?;
     if &header[..8] != b"MSWIM\0\0\0" {
@@ -513,7 +527,7 @@ pub fn inject<S: Storage>(wim: &mut S, files: &[(String, Vec<u8>)]) -> Result<Pa
     let target = if boot != 0 { boot } else { images.min(2) };
 
     let lookup = Res::parse(&header[48..72]);
-    let mut table = read_resource(wim, lookup, compression)?;
+    let table = read_resource(wim, lookup, compression)?;
     let metadata_entry = table
         .chunks_exact(50)
         .enumerate()
@@ -521,7 +535,7 @@ pub fn inject<S: Storage>(wim: &mut S, files: &[(String, Vec<u8>)]) -> Result<Pa
         .nth(target.saturating_sub(1) as usize)
         .map(|(i, _)| i * 50)
         .ok_or(Error::Corrupt("WIM has no such image"))?;
-    let mut md = read_resource(wim, Res::parse(&table[metadata_entry..]), compression)?;
+    let md = read_resource(wim, Res::parse(&table[metadata_entry..]), compression)?;
     if md.len() < 8 {
         return Err(Error::Corrupt("WIM metadata"));
     }
@@ -529,10 +543,41 @@ pub fn inject<S: Storage>(wim: &mut S, files: &[(String, Vec<u8>)]) -> Result<Pa
     if root + DENTRY_FIXED > md.len() {
         return Err(Error::Corrupt("WIM metadata"));
     }
+    let tree = parse(&md, le64(&md, root + 16) as usize, 0, &mut 0)?;
+
+    Ok(Image { header, compression, table, metadata_entry, md, root, tree, lookup, is_boot: target == boot })
+}
+
+/// The contents of `path` (`/`-separated, from the image root) in the boot image, if it's there.
+/// Nothing but the directory tree is decompressed unless `contents` is set.
+pub fn lookup<S: Storage>(wim: &mut S, path: &str, contents: bool) -> Result<Option<Vec<u8>>> {
+    let img = open_image(wim)?;
+    let mut dir = &img.tree;
+    let mut parts = path.split('/').filter(|p| !p.is_empty()).peekable();
+    while let Some(part) = parts.next() {
+        let Some(node) = dir.iter().find(|n| n.name().eq_ignore_ascii_case(part)) else { return Ok(None) };
+        if parts.peek().is_some() {
+            let Some(children) = &node.children else { return Ok(None) };
+            dir = children;
+            continue;
+        }
+        let hash = &node.raw[64..84];
+        if !contents || hash.iter().all(|&b| b == 0) {
+            return Ok(Some(Vec::new()));
+        }
+        let entry = img.table.chunks_exact(50).find(|e| e[30..50] == *hash).ok_or(Error::Corrupt("WIM file without contents"))?;
+        return read_resource(wim, Res::parse(entry), img.compression).map(Some);
+    }
+    Ok(None)
+}
+
+// ---------------------------------------------------------------- putting it together
+
+/// Add `files` (`/`-separated paths from the image root, and their contents) to the boot image.
+pub fn inject<S: Storage>(wim: &mut S, files: &[(String, Vec<u8>)]) -> Result<Patch> {
+    let Image { mut header, mut table, metadata_entry, mut md, root, mut tree, lookup, is_boot, .. } = open_image(wim)?;
     let mut times = [0u8; 24];
     times.copy_from_slice(&md[root + 40..root + 64]);
-
-    let mut tree = parse(&md, le64(&md, root + 16) as usize, 0, &mut 0)?;
 
     let base_len = wim.len();
     let mut tail = Vec::new();
@@ -580,7 +625,7 @@ pub fn inject<S: Storage>(wim: &mut S, files: &[(String, Vec<u8>)]) -> Result<Pa
     tail.extend_from_slice(&table);
 
     table_res.write(&mut header[48..72]);
-    if target == boot {
+    if is_boot {
         md_res.write(&mut header[96..120]);
     }
     header[124..148].fill(0); // the integrity table no longer matches
