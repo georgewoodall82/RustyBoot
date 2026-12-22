@@ -1,0 +1,103 @@
+name: ISO won't boot
+description: An image is missing from the menu, fails to start, or fails while its live system or installer runs
+labels: ["bug", "iso boot"]
+body:
+  - type: input
+    id: iso
+    attributes:
+      label: Which ISO?
+      description: The full file name, and where you downloaded it from.
+      placeholder: "e.g. Fedora-Workstation-Live-45-1.1.x86_64.iso, from fedoraproject.org"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: stage
+    attributes:
+      label: How far does it get?
+      options:
+        - It isn't listed in the menu
+        - The boot menu shows an error
+        - Black screen or hang after choosing it
+        - The system starts, then fails
+        - Its installer fails
+        - Not sure
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Copy any error message exactly, or add a photo of the screen.
+    validations:
+      required: true
+
+  - type: input
+    id: computer
+    attributes:
+      label: Computer
+      description: Make and model, or motherboard. Mention if it's a Chromebook or runs custom firmware.
+      placeholder: "e.g. Dell XPS 13 9310"
+
+  - type: input
+    id: version
+    attributes:
+      label: RustyBoot version
+      description: The version you last installed or updated the drive with.
+      placeholder: "0.1.1"
+
+  - type: checkboxes
+    id: checked
+    attributes:
+      label: Things worth trying (tick any you've done)
+      options:
+        - label: Secure Boot is turned off
+        - label: The ISO's checksum matches the one its makers publish
+        - label: I compared the copy on the drive with the original, or copied it again
+        - label: The same ISO works when written to a drive on its own
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Debug log (optional)
+      description: Helps most when the menu shows an error or hangs. It stops once the ISO's own system takes over. Drag the file in here.
+
+  - type: markdown
+    attributes:
+      value: |
+        <details>
+        <summary><b>How to get a debug log</b></summary>
+
+        1. On the **RustyBoot** drive, open `rustyboot.cfg` in a text editor, change `#debug = false` to `debug = true` and save.
+           (If the file or line is missing, add `debug = true` as the first line.)
+        2. Boot from the drive and make the problem happen again.
+        3. Go back to your normal system. The log is `rustyboot-debug.log`, on the drive's small second partition, `RBOOT-EFI`.
+
+        **Linux:** run this, then look in `/run/media/$USER/RBOOT-EFI/` (some distributions use `/media/$USER/RBOOT-EFI/`):
+
+        ```
+        udisksctl mount -b /dev/disk/by-label/RBOOT-EFI
+        ```
+
+        **Windows:** that partition has no drive letter. Open **Command Prompt as administrator** and run `diskpart`, then
+        `list volume`. Find the volume labelled `RBOOT-EFI`, and use its number below (`R` can be any unused letter):
+
+        ```
+        select volume NUMBER
+        assign letter=R
+        exit
+        ```
+
+        Then copy the log to your desktop, and remove the letter again:
+
+        ```
+        copy R:\rustyboot-debug.log "%USERPROFILE%\Desktop"
+        mountvol R: /d
+        ```
+
+        The log is plain text. It includes details of your computer's firmware and the names of your ISO files, so look
+        through it before posting. Set `debug = false` again afterwards.
+
+        **Windows ISOs:** if Setup starts but can't find its files, press Shift+F10, run `x:\rustyboot\rbmount.exe` and add a
+        photo of what it prints.
+
+        </details>
