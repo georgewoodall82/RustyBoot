@@ -15,7 +15,7 @@ install -Dm644 LICENSE "$app/usr/share/licenses/rustyboot/LICENSE"
 install -Dm644 THIRD-PARTY.md "$app/usr/share/licenses/rustyboot/THIRD-PARTY.md"
 cp packaging/rustyboot-installer.desktop packaging/rustyboot.svg "$app/"
 ln -s usr/bin/rustyboot-installer "$app/AppRun"
-ln -s rustyboot.svg "$app/.DirIcon"
+cp packaging/rustyboot.png "$app/.DirIcon"
 
 mkdir -p dist
 ARCH=x86_64 "${APPIMAGETOOL:-appimagetool}" "$app" "dist/RustyBoot-Installer-$version-x86_64.AppImage"
